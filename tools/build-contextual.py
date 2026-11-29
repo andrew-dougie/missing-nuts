@@ -16,6 +16,11 @@ letter of a word, and anything after a space, keeps the plain layer. Previous
 letters are grouped by the shape of their right side, so letters that look the
 same from the right share versions. Accented letters reuse their base letter's
 versions plus their accent's own black layer.
+
+Capitals come in three poses, and the plain font's `turn` lookup (build/turns.fea)
+picks each one's pose from the glyph before it. That lookup runs first here too,
+and black layers are made only for the poses that can actually follow each kind
+of previous letter (build/turns.json).
 """
 from pathlib import Path
 import hashlib, importlib.util, json, math, sys
@@ -41,6 +46,12 @@ CHARS = ('ABCDEFGHIJKLMNOPQRSTUVWXYZÆŒØÐÞ0123456789'
 X0, X1, Y0, Y1 = -1100, 1400, -700, 1200     # working canvas in font units, origin = this letter's origin
 SC = 0.5                                     # raster pixels per unit (2-unit pixels are plenty for a blurred outline)
 JX0, JX1 = -700, 600                         # columns where two neighbours' layers can meet
+MIDS = '.,:;!\'"’”‘“-'                       # narrow punctuation that stands full height between letters
+# a pillar's sides stop a little inside the letters' black (cap height + outline is 752,
+# baseline - drop - outline is -248), so a letter that bounces or turns never has it poking
+# out beside it; its top and bottom dome out by PILLAR_DOME in the middle, filling the nick
+# where the rounding from the letters on either side meets over it
+PILLAR_TOP, PILLAR_BOTTOM, PILLAR_DOME = 690, -200, 45
 
 
 def polys(gs, name):
@@ -135,7 +146,12 @@ def main():
     gs, cmap = f.getGlyphSet(), f.getBestCmap()
     glyf, hmtx = f['glyf'], f['hmtx']
     kern = read_kerning(f)
-    names = [cmap[ord(c)] for c in CHARS if ord(c) in cmap]
+    turns = json.loads((ROOT / 'build/turns.json').read_text())
+    pick, forms = turns['pick'], turns['forms']
+    bases = [cmap[ord(c)] for c in CHARS if ord(c) in cmap]          # glyphs as typed
+    names = bases + [g for n in bases for g in forms.get(n, [])]       # ...and every pose
+    def form_of(base, k):
+        return base if not k else f'{base}.p{k}'
     adv = {n: hmtx[n][0] for n in f.getGlyphOrder()}
     face = {n: polys(gs, n) for n in names}
     back = {n: polys(gs, n + '.back') for n in names}
@@ -160,6 +176,32 @@ def main():
         else:
             classes.append([n])
     print(f'{len(names)} letters and marks -> {len(classes)} right-side shapes')
+
+    # Narrow punctuation between two letters or figures stands a full letter height of
+    # black (a "pillar" over its own outline's width), and the letters on both sides
+    # merge into it. Otherwise each letter's outline merges only into the glyph right
+    # before it, and over or under the punctuation the black on either side stops just
+    # short, leaving a slot of background (V.K, T’A). calt picks the pillar only when a
+    # letter or figure follows, so "WORD." keeps a small outline round its full stop.
+    solid_bases = {cmap[ord(c)] for c in CHARS if c.isalnum() and ord(c) in cmap}
+    solid = {n for n in names if n.split('.')[0] in solid_bases}
+    mids = [cmap[ord(c)] for c in MIDS if ord(c) in cmap]
+    def pillar(n):
+        m = raster(back[n])
+        x0 = min(x for c in back[n] for x, _ in c); x1 = max(x for c in back[n] for x, _ in c)
+        r = 40                                    # round the block's corners like the outline's
+        box = np.zeros_like(m)
+        cols = np.arange(int((x0 + r - X0) * SC), int((x1 - r - X0) * SC))
+        u = (X0 + cols / SC - (x0 + x1) / 2) / ((x1 - x0) / 2 - r)      # -1..1 across the pillar
+        dome = PILLAR_DOME * np.clip(1 - u * u, 0, 1)
+        for c, d in zip(cols, dome):
+            box[int((Y1 - (PILLAR_TOP + d) + r) * SC):int((Y1 - (PILLAR_BOTTOM - d) - r) * SC), c] = 1
+        return trace(m | cv2.dilate(box, disk(int(r * SC))))
+    pillar_cs = {n: pillar(n) for n in mids}
+    def black_before(m, R):
+        """The black a glyph before R draws: a pillar when it's narrow punctuation and R
+        is a letter or figure."""
+        return pillar_cs[m] if m in pillar_cs and R in solid else back[m]
 
     k_trim = disk(max(1, int(round(TRIM * SC))))
     k_seam = disk(max(1, int(round(SEAM * SC))))
@@ -189,15 +231,20 @@ def main():
 
     variants = {}        # (target, class index) -> back glyph name
     backs_by_hash = {}
-    new_glyphs = {}
+    new_glyphs, width_of = {}, {}
+    # the poses each typed glyph can take after each class of previous glyph
+    after = {(R, ci): sorted({form_of(R, pick.get(m, {}).get(R, 0)) for m in members})
+             for R in bases for ci, members in enumerate(classes)}
     for R in names:
         Rb = raster(back[R])
         for ci, members in enumerate(classes):
+            if R not in after[(R.split('.')[0], ci)]:
+                continue
             Lf = np.zeros_like(Rb); Lb = None
             for m in members:
                 dx = -(adv[m] + kern.get((m, R), 0))
                 Lf |= raster(face[m], dx)
-                b = raster(back[m], dx)
+                b = raster(black_before(m, R), dx)
                 Lb = b if Lb is None else (Lb & b)
             new = join(Rb, Lf, Lb, -min(adv[m] + kern.get((m, R), 0) for m in members))
             if int((new ^ Rb).sum()) < 20:
@@ -207,10 +254,37 @@ def main():
             if key not in backs_by_hash:
                 bname = f'{R}.c{len([k for k in backs_by_hash if k[0] == R])}.back'
                 backs_by_hash[key] = bname
-                new_glyphs[bname] = trace(new)
+                new_glyphs[bname] = trace(new); width_of[bname] = adv[R]
             variants[(R, ci)] = backs_by_hash[key]
         sys.stdout.write('.'); sys.stdout.flush()
     print()
+    # each pillar, merged into the glyph before it like any other layer
+    pillar_variants = {}                                # (punctuation, class index) -> back glyph name
+    accents_of = {}
+    for A, (b, _) in accented.items(): accents_of.setdefault(b, []).append(A)
+    for M in mids:
+        Mb = raster(pillar_cs[M])
+        for ci, members in enumerate(classes):
+            Lf = np.zeros_like(Mb); Lb = None
+            for m in members:
+                dx = -(adv[m] + kern.get((m, M), 0))
+                Lf |= raster(face[m], dx)
+                for A in accents_of.get(m, []):     # a pillar reaches down by Ç's cedilla
+                    Lf |= raster(polys(gs, A), -(adv[A] + kern.get((m, M), 0)))
+                b = raster(back[m], dx)
+                Lb = b if Lb is None else (Lb & b)
+            new = join(Mb, Lf, Lb, -min(adv[m] + kern.get((m, M), 0) for m in members))
+            h = hashlib.md5(np.packbits(new).tobytes()).hexdigest()
+            if (M, h) not in backs_by_hash:
+                bname = f'{M}.q{len([k for k in backs_by_hash if k[0] == M])}.back'
+                backs_by_hash[(M, h)] = bname
+                new_glyphs[bname] = trace(new); width_of[bname] = adv[M]
+            pillar_variants[(M, ci)] = backs_by_hash[(M, h)]
+    # and at the start of a word (or after a space), before a letter
+    for M in mids:
+        bname = f'{M}.q.back'
+        new_glyphs[bname] = pillar_cs[M]; width_of[bname] = adv[M]
+    print(f'{len(pillar_variants)} pillars over punctuation between letters')
     n_backs = len(new_glyphs)
 
     # accent black layers (accent alone), for accented letters' variants
@@ -239,7 +313,7 @@ def main():
         order.append(name)
 
     for bname, cs in new_glyphs.items():
-        add_glyph(bname, ttglyph(cs), adv[bname.split('.')[0]])
+        add_glyph(bname, ttglyph(cs), width_of[bname])
     for aname, cs in acc_backs.items():
         add_glyph(aname, ttglyph(cs), adv[aname[:-4]])
 
@@ -256,6 +330,20 @@ def main():
         layers[vname] = [(bname, 1), (R, 0)]
         subs[ci][R] = vname
         variant_of.setdefault(R, []).append(vname)
+    pillar_subs = {ci: {} for ci in range(len(classes))}
+    for (M, ci), bname in pillar_variants.items():
+        vname = f'{M}.q{ci}'
+        add_glyph(vname, composite_of(M), adv[M])
+        layers[vname] = [(bname, 1), (M, 0)]
+        pillar_subs[ci][M] = vname
+        variant_of.setdefault(M, []).append(vname)
+    pillar_start = {}
+    for M in mids:
+        vname = f'{M}.q'
+        add_glyph(vname, composite_of(M), adv[M])
+        layers[vname] = [(f'{M}.q.back', 1), (M, 0)]
+        pillar_start[M] = vname
+        variant_of.setdefault(M, []).append(vname)
     for A, (base, comp) in accented.items():
         for ci in range(len(classes)):
             if (base, ci) in variants:
@@ -264,6 +352,9 @@ def main():
                 layers[vname] = [(variants[(base, ci)], 1), (A + '.acc', 1), (A, 0)]
                 subs[ci][A] = vname
                 variant_of.setdefault(A, []).append(vname)
+
+    xmin = lambda cs: min(x for c in cs for x, _ in c) if cs else 1e9
+    xmax = lambda cs: max(x for c in cs for x, _ in c) if cs else -1e9
 
     # Accents after accents: when the previous glyph has a face above the cap line
     # (an accent, a slash), trim this letter's accent layer around it too.
@@ -274,10 +365,22 @@ def main():
     acc_mask = {A: raster(acc_backs[A + '.acc']) for A in accented}
     special = {}                                      # context glyph -> {target: variant}
     contexts = list(names) + list(accented)
+    pose_of = lambda g: int(g.rsplit('.p', 1)[1]) if '.p' in g else 0
+    box = lambda cs: (xmin(cs), min(y for c in cs for _, y in c), xmax(cs), max(y for c in cs for _, y in c)) if cs else None
+    acc_box = {A: box(acc_backs[A + '.acc']) for A in accented}
+    face_box = {}
     for A, (base, comp) in accented.items():
         for L in contexts:
             Lb = base_of.get(L, L)
+            # only the pose this accented letter actually takes after L
+            if pick.get(Lb, {}).get(base.split('.')[0], 0) != pose_of(base):
+                continue
             dx = -(adv[L] + kern.get((Lb, base), 0))
+            if L not in face_box: face_box[L] = box(full_face(L))
+            fb, ab = face_box[L], acc_box[A]
+            if not fb or not ab or fb[2] + dx + 10 < ab[0] or fb[0] + dx - 10 > ab[2] \
+                    or fb[3] + 10 < ab[1] or fb[1] - 10 > ab[3]:
+                continue
             Lf = cv2.dilate(raster(full_face(L), dx), k_trim)
             if int((acc_mask[A] & Lf).sum()) <= 3:
                 continue
@@ -300,43 +403,45 @@ def main():
     tp = ROOT / 'build/kern-triples.json'
     if tp.exists():
         for t, m, r, e in json.loads(tp.read_text()): tri_extra[(t, m, r)] = e
-    xmin = lambda cs: min(x for c in cs for x, _ in c) if cs else 1e9
-    xmax = lambda cs: max(x for c in cs for x, _ in c) if cs else -1e9
     black_of = lambda R, ci: variants.get((R, ci), R + '.back')
     contours_of = lambda b: new_glyphs[b] if b in new_glyphs else back[b[:-5]]
     face_xmax = {n: xmax(face[n]) for n in names}
     tri_backs, tri_by_hash, tri_subs = {}, {}, {}      # (T, M) -> {target: variant}
-    for R in names:
-        Rb = None
-        for M in names:
+    bx_of, mask_of, Rb_of = {}, {}, {}
+    for T in names:                       # every pose of the glyph two back...
+        pT = pick.get(T, {})
+        for Mb in bases:                  # ...the pose the next glyph takes after it...
+            M = form_of(Mb, pT.get(Mb, 0))
             ci = cls_of_base[M]
-            b = black_of(R, ci)
-            bx = xmin(contours_of(b))
-            mask = None
-            for T in names:
+            pM = pick.get(M, {})
+            for Rb_ in bases:             # ...and the pose this one takes after that
+                R = form_of(Rb_, pM.get(Rb_, 0))
+                b = black_of(R, ci)
                 extra = tri_extra.get((T, M, R), 0)
                 dxM = -(adv[M] + kern.get((M, R), 0) + extra)
                 dxT = dxM - (adv[T] + kern.get((T, M), 0))
                 if not extra:
                     # spacing as in the pair: the pair's layer is right unless it
                     # reaches the face two back
-                    if bx >= dxT + face_xmax[T]: continue
-                    if mask is None: mask = raster(contours_of(b))
-                    if int((mask & cv2.dilate(raster(face[T], dxT), k_trim)).sum()) <= 3: continue
+                    if b not in bx_of: bx_of[b] = xmin(contours_of(b))
+                    if bx_of[b] >= dxT + face_xmax[T]: continue
+                    if b not in mask_of: mask_of[b] = raster(contours_of(b))
+                    if int((mask_of[b] & cv2.dilate(raster(face[T], dxT), k_trim)).sum()) <= 3: continue
                 # Build this letter's layer for both glyphs before it, where they
                 # actually sit. When the punctuation is opened up (L’A) the pair's
                 # layer was made for it sitting closer, so it must not be reused.
-                if Rb is None: Rb = raster(back[R])
+                if R not in Rb_of: Rb_of[R] = raster(back[R])
+                Rb = Rb_of[R]
                 new = join(Rb, raster(face[M], dxM) | raster(face[T], dxT),
-                           raster(back[M], dxM) | raster(back[T], dxT), dxT)
+                           raster(black_before(M, R), dxM) | raster(back[T], dxT), dxT)
                 h = hashlib.md5(np.packbits(new).tobytes()).hexdigest()
                 if (R, h) not in tri_by_hash:
                     bname = f'{R}.t{len([k for k in tri_by_hash if k[0] == R])}.back'
                     tri_by_hash[(R, h)] = bname
-                    tri_backs[bname] = trace(new)
+                    tri_backs[bname] = trace(new); width_of[bname] = adv[R]
                 tri_subs.setdefault((T, M), {})[R] = tri_by_hash[(R, h)]
     for bname, cs in tri_backs.items():
-        add_glyph(bname, ttglyph(cs), adv[bname.split('.')[0]])
+        add_glyph(bname, ttglyph(cs), width_of[bname])
     tri_variant = {}                                   # (T, M) -> {target glyph: variant glyph}
     nx = {}
     def xname(g):
@@ -367,7 +472,8 @@ def main():
         ci = cls_of.get(base_of.get(n, n))
         if ci is None: continue
         ctx[ci] += [n] + variant_of.get(n, [])
-    fea = ['languagesystem DFLT dflt;', 'languagesystem latn dflt;']
+    fea = ['languagesystem DFLT dflt;', 'languagesystem latn dflt;',
+           (ROOT / 'build/turns.fea').read_text()]       # each capital's pose, picked first
     fam_of = {}
     for A, b in base_of.items():
         fam_of.setdefault(b, []).append(A)
@@ -386,11 +492,23 @@ def main():
         fea.append(f'lookup after{ci} {{ sub [{src}] by [{dst}]; }} after{ci};')
     for L, m in special.items():
         fea.append(f'lookup after_{order.index(L)} {{ sub [{" ".join(m)}] by [{" ".join(m.values())}]; }} after_{order.index(L)};')
+    for ci, m in pillar_subs.items():
+        if m: fea.append(f'lookup pillar{ci} {{ sub [{" ".join(m)}] by [{" ".join(m.values())}]; }} pillar{ci};')
+    fea.append(f'lookup pillar_start {{ sub [{" ".join(pillar_start)}] by [{" ".join(pillar_start.values())}]; }} pillar_start;')
+    # what can follow: letters and figures in any pose, before their own black is picked
+    ahead = ' '.join(sorted(solid) + sorted(A for A in accented if base_of[A] in solid))
     fea.append('feature calt {')
-    fea.append('  lookup pick_black {')
+    fea.append('  lookup turn;')
+    # extension lookups: with three poses per capital these outgrow 16-bit offsets
+    fea.append('  lookup pick_black useExtension {')
     fea += tri_rules
     for L, m in special.items():
         fea.append(f'    sub [{" ".join([L] + variant_of.get(L, []))}] [{" ".join(m)}]\' lookup after_{order.index(L)};')
+    for ci, m in pillar_subs.items():
+        if not m or not ctx[ci]: continue
+        fea.append(f'    sub [{" ".join(ctx[ci])}] [{" ".join(m)}]\' lookup pillar{ci} [{ahead}];')
+    # no glyph before it that has its own pillar (start of a word, after a space)
+    fea.append(f'    sub [{" ".join(pillar_start)}]\' lookup pillar_start [{ahead}];')
     for ci, m in subs.items():
         if not m or not ctx[ci]: continue
         fea.append(f'    sub [{" ".join(ctx[ci])}] [{" ".join(m)}]\' lookup after{ci};')
@@ -409,17 +527,19 @@ def main():
                 members += [A] + variant_of.get(A, [])
             fea.append(f'{groups[g]} = [{" ".join(members)}];')
         return groups[g]
-    kern_lines = [f'  pos {group(a)} {group(b)} {v};' for (a, b), v in sorted(kern.items())
+    pair_lines = [f'    pos {group(a)} {group(b)} {v};' for (a, b), v in sorted(kern.items())
                   if a not in base_of and b not in base_of]
     # the plain font's punctuation spacing in context (L’A, F.V), for every variant
     tri_pos = {}
     for (t, m, r), e in tri_extra.items():
         tri_pos.setdefault((t, m, e), []).append(r)
-    kern_lines += [f'  pos {group(t)} {group(m)}\' <0 0 {e} 0> [{" ".join(group(r) for r in rs)}];'
+    punct_lines = [f'    pos {group(t)} {group(m)}\' <0 0 {e} 0> [{" ".join(group(r) for r in rs)}];'
                    for (t, m, e), rs in sorted(tri_pos.items())]
     fea.append('feature kern {')
-    fea += kern_lines
+    fea += ['  lookup kern_pairs useExtension {'] + pair_lines + ['  } kern_pairs;']
+    fea += ['  lookup kern_punct useExtension {'] + punct_lines + ['  } kern_punct;']
     fea.append('} kern;')
+    (ROOT / 'build/contextual.fea').write_text('\n'.join(fea))      # for debugging the rules
     if 'GSUB' in f: del f['GSUB']
     del f['GPOS']
     addOpenTypeFeaturesFromString(f, '\n'.join(fea))

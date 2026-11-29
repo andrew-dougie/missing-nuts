@@ -2,7 +2,11 @@
 whether any letter's black layer lands on the white face of any letter before it
 in the word. It never should.
 
-Run: python tools/check-color-pairs.py [chars] [--triples | --all-triples]
+Run: python tools/check-color-pairs.py [chars] [--triples | --all-triples] [--poses]
+
+--poses also puts every capital in each of its three poses (by leading in with a
+letter that picks that pose) before every character, and before narrow punctuation
+and every character after it, so the layers made for each pose are all measured.
 """
 import json, os, subprocess, sys, tempfile
 from pathlib import Path
@@ -69,6 +73,17 @@ words = [a + b for a in CHARS for b in CHARS]
 if '--triples' in sys.argv or '--all-triples' in sys.argv:
     mids = CHARS if '--all-triples' in sys.argv else NARROW
     words += [a + n + b for a in CHARS for n in mids for b in CHARS]
+if '--poses' in sys.argv:
+    pick = json.loads((ROOT / 'build/turns.json').read_text())['pick']
+    cmap = f.getBestCmap()
+    for c in CHARS:
+        g = cmap.get(ord(c))
+        if not ('A' <= c <= 'Z') or not g: continue
+        for k in (0, 1, 2):
+            lead = next((x for x in CHARS if pick.get(cmap.get(ord(x)), {}).get(g) == k), None)
+            if lead is None: continue
+            words += [lead + c + b for b in CHARS]
+            words += [lead + c + n + b for n in NARROW for b in CHARS]
 txt = tempfile.NamedTemporaryFile('w', suffix='.txt', delete=False, encoding='utf-8')
 # short lines: HarfBuzz stops applying features to one huge buffer
 LINE = 200

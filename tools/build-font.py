@@ -2,7 +2,9 @@
 
 Each glyph's centerlines are stamped with a rounded-square nib, tilted and bounced a
 little per letter, nudged by a gentle fixed-seed wobble field, softened into round
-corners, and traced back to TrueType outlines. Builds are
+corners, and traced back to TrueType outlines. Every capital is also drawn in two
+more poses, and a calt rule picks each capital's pose from the glyph before it, so
+neighbours fit together and a letter turns differently from word to word. Builds are
 reproducible: seeds come from glyph names and font timestamps are fixed.
 """
 from pathlib import Path
@@ -34,6 +36,15 @@ BOUNCE = 34         # and sits up to +/-17 units off the baseline
 # Hand-set turn (degrees, + is anticlockwise) and lift for a few letters. Everything
 # else comes from the glyph-name seed.
 POSE = {'uni0045': (3.0, -18), 'uni004C': (-2.5, 14), 'uni0057': (0.5, 4), 'uni0041': (-3.0, -2)}
+# Every capital also comes in two more poses: turned TURN degrees either way from its
+# own (folded back the other way past TURN_MAX, and never past it) and lifted a little. A calt rule picks
+# one for each letter from the letter before it (see "turns in context" below).
+POSED = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
+TURN, TURN_MAX, LIFT = 3.0, 4.0, 14
+EVEN_CAP = 200      # gaps wider than this count as open space when judging a pair's fit
+REPEAT = 25         # a doubled letter (LL, MM) never repeats the pose of the one before it
+NOISE = 3.0         # where poses fit about the same, a fixed per-pair pick keeps them varied
+AFTER = '.,!?\'"‘’“”:;-&()/%$@#*'   # besides letters and figures, a pose is picked after these
 GRAVITY = 0.0
 FLARE_GAIN = 0.0
 PX = 2.0            # raster pixels per font unit while shaping
@@ -165,18 +176,38 @@ def smooth_field(rng, h, w, sigma_px):
     return cv2.resize(small, ((w // f + 4) * f, (h // f + 4) * f), interpolation=cv2.INTER_CUBIC)[:h, :w]
 
 
-def shape(name, strokes, wobble=1.0, tilt=True, clip=False):
+def base_pose(name):
+    """A letter's own turn (degrees) and lift (units)."""
+    seed = zlib.crc32(name.encode())
+    return POSE.get(name, (((seed % 97) / 96 - .5) * TILT, (((seed // 97) % 89) / 88 - .5) * BOUNCE))
+
+
+def alt_poses(name):
+    """The two extra poses of a letter: turned TURN degrees each way from its own
+    turn (a turn past TURN_MAX folds back the other way instead, and no pose turns
+    further than TURN_MAX), each with a small fixed change of lift."""
+    deg, lift = base_pose(name)
+    out = []
+    for k, s in ((1, -1), (2, 1)):
+        d = deg + s * TURN
+        if abs(d) > TURN_MAX:
+            d = deg - 2 * s * TURN
+        d = max(-TURN_MAX, min(TURN_MAX, d))
+        h = zlib.crc32(f'{name}.p{k}'.encode())
+        out.append((d, lift + ((h % 41) / 40 - .5) * 2 * LIFT))
+    return out
+
+
+def shape(name, strokes, wobble=1.0, tilt=True, clip=False, pose=None):
     """Stamp the strokes upright, optionally trim them flat at the baseline and
     cap height (so diagonals meet those lines in clean corners), then turn and
-    lift the whole letter as one piece."""
+    lift the whole letter as one piece (by its own pose, or the one given)."""
     seed = zlib.crc32(name.encode())
     groups = stamps(strokes)
     st_ = [p for g, _ in groups for p in g]
     pts = np.array([(x, y) for x, y, *_ in st_], float)
-    ang = math.radians(((seed % 97) / 96 - .5) * TILT) if tilt else 0
-    bounce = (((seed // 97) % 89) / 88 - .5) * BOUNCE if tilt else 0
-    if tilt and name in POSE:
-        ang, bounce = math.radians(POSE[name][0]), POSE[name][1]
+    deg, bounce = (pose or base_pose(name)) if tilt else (0, 0)
+    ang = math.radians(deg)
     cx = (pts[:, 0].min() + pts[:, 0].max()) / 2
     pad = RX * 1.4 + 120
     x0, x1 = pts[:, 0].min() - pad, pts[:, 0].max() + pad
@@ -284,9 +315,14 @@ def main():
             l, r = lsb_r; contours = shift(contours, l - x0); adv[name] = l + (x1 - x0) + r
         outlines[name] = contours
 
-    drawn = {}
+    drawn, forms = {}, {}           # forms: capital -> its two extra poses
     for c, s in {**CAPS, **{k: v for k, v in UNICASE.items()}}.items():
         drawn[uni(c)] = shape(uni(c), s, clip=c not in NOCLIP)
+        if c in POSED:
+            forms[uni(c)] = []
+            for k, pose in enumerate(alt_poses(uni(c)), 1):
+                drawn[f'{uni(c)}.p{k}'] = shape(uni(c), s, clip=c not in NOCLIP, pose=pose)
+                forms[uni(c)].append(f'{uni(c)}.p{k}')
     for c, s in PUNCT.items():
         drawn[uni(c)] = shape(uni(c), s, tilt=False)
     # Extra letters drawn as their own skeletons.
@@ -310,7 +346,7 @@ def main():
     # Sidebearings from each side's shape: flat sides get more room, rounds and diagonals less.
     BASE = 36
     for name, cs in drawn.items():
-        ch = chr(int(name[3:], 16))
+        ch = chr(int(name.split('.')[0][3:], 16))
         x0, _, x1, _ = bounds(cs)
         left, right = profile(cs)
         if ch.isalpha() or ch.isdigit():      # figures are spaced like letters (proportional)
@@ -340,8 +376,10 @@ def main():
             base_for[ch] = ch.upper()   # lowercase accented shows the capital accented glyph
             continue
         comp[uni(ch)] = (bname, 'mark.' + markname)
-    for ch in ['Š', 'š', 'Ž', 'ž', 'Ÿ']:
-        pass
+    # accented letters come in every pose of their base letter
+    for n, (b, m) in list(comp.items()):
+        for k, fb in enumerate(forms.get(b, []), 1):
+            comp[f'{n}.p{k}'] = (fb, m)
 
     def place(bname, mname):
         bc, mc = outlines[bname], outlines['mark.' + mname] if not mname.startswith('mark.') else outlines[mname]
@@ -349,7 +387,7 @@ def main():
         below = 'cedilla' in mname
         band = [p for c in bc for p in c if (p[1] < 140 if below else p[1] > CAP - 140)]
         bx = (min(p[0] for p in band) + max(p[0] for p in band)) / 2
-        if below and bname in ('uni004B', 'uni004C', 'uni004E', 'uni0052'):
+        if below and bname.split('.')[0] in ('uni004B', 'uni004C', 'uni004E', 'uni0052'):
             bx = min(p[0] for p in band) + RX        # hang it from the stem, where there's ink to join
         by = 60 if below else CAP - 70
         mcx, mcy = (mx0 + mx1) / 2, (my0 + my1) / 2
@@ -359,8 +397,10 @@ def main():
 
     # ---------------------------------------------------------------- kerning
     letters = [uni(c) for c in CAPS] + [uni('Æ'), uni('Œ')]
+    letters += [f for n in list(letters) for f in forms.get(n, [])]
     punct = [uni(c) for c in '.,-’”\'"…']
-    prof = {n: profile(outlines[n]) for n in letters + punct}
+    others = [uni(c) for c in DIGITS] + [uni(c) for c in AFTER if uni(c) not in punct]
+    prof = {n: profile(outlines[n]) for n in letters + punct + others}
     def gaps(a, b):
         ra = prof[a][1]; lb = prof[b][0]; res = []
         for e1, e2 in zip(ra, lb):
@@ -402,6 +442,38 @@ def main():
     (ROOT / 'build').mkdir(exist_ok=True)
     (ROOT / 'build/kern-triples.json').write_text(json.dumps(triples))
 
+    # ---------------------------------------------------------------- turns in context
+    # For every glyph that can come before a capital, in every pose it can be in,
+    # pick the pose of each capital that fits it best: the one whose left side runs
+    # most evenly alongside that glyph's right side at their kerned spacing, so the
+    # gap between them reads as one even channel instead of a wedge. A doubled
+    # letter never repeats the pose before it, and close calls are settled by a
+    # fixed per-pair draw, so the same letter turns differently in different words.
+    def form_index(g):
+        return int(g.rsplit('.p', 1)[1]) if '.p' in g else 0
+    def evenness(P, R):
+        s = adv[P] + kern.get((P, R), 0)
+        g = [s - a + b for a, b in zip(prof[P][1], prof[R][0]) if a is not None and b is not None]
+        return float(np.minimum(np.array(g, float), EVEN_CAP).std()) if len(g) >= 10 else 0.0
+    targets = [n for n in forms]
+    contexts = letters + punct + others
+    pick, fit_pick, fit_any = {}, [], []
+    for P in contexts:
+        row = {}
+        for R in targets:
+            costs, evens = [], []
+            for k, F in enumerate([R] + forms[R]):
+                e = evenness(P, F)
+                c = e + (zlib.crc32(f'{P}>{F}'.encode()) % 1000) / 1000 * NOISE
+                if P.split('.')[0] == R and form_index(P) == k: c += REPEAT
+                costs.append(c); evens.append(e)
+            row[R] = int(np.argmin(costs))
+            if P in letters: fit_pick.append(evens[row[R]]); fit_any.append(np.mean(evens))
+        pick[P] = row
+    use = np.bincount([k for row in pick.values() for k in row.values()], minlength=3)
+    print(f'turns in context: {len(contexts)} glyphs before {len(targets)} capitals; poses used {use.tolist()}; '
+          f'letter-pair gap unevenness {np.mean(fit_pick):.1f} units picked vs {np.mean(fit_any):.1f} at random')
+
     # ---------------------------------------------------------------- font assembly
     glyphs, metrics = {}, {}
     def ttglyph(contours):
@@ -418,7 +490,7 @@ def main():
     for n, (b, m) in comp.items():
         pen = TTGlyphPen(glyphs)
         pen.addComponent(b, (1, 0, 0, 1, 0, 0))
-        if b == uni('I'):
+        if b.split('.')[0] == uni('I'):
             # I is narrow: squeeze its accent to the letter's width so neighbouring
             # accents (ÎÏ) never crowd each other
             sx = .66
@@ -434,10 +506,13 @@ def main():
         pen = TTGlyphPen(glyphs); cursor = 0
         for p in parts: pen.addComponent(p, (1, 0, 0, 1, cursor, 0)); cursor += adv[p]
         glyphs[n] = pen.glyph(); metrics[n] = (cursor, 0); glyph_order.append(n)
+    caron_like = {}
     for n in ['Š', 'Ž', 'Ÿ']:
         b = {'Š': 'S', 'Ž': 'Z', 'Ÿ': 'Y'}[n]; m = {'Š': 'caron', 'Ž': 'caron', 'Ÿ': 'dieresis'}[n]
-        pen = TTGlyphPen(glyphs); pen.addComponent(uni(b), (1, 0, 0, 1, 0, 0)); pen.addComponent('mark.' + m, (1, 0, 0, 1, place(uni(b), 'mark.' + m), 0))
-        glyphs[uni(n)] = pen.glyph(); metrics[uni(n)] = (adv[uni(b)], 0); glyph_order.append(uni(n))
+        for sfx, bb in [('', uni(b))] + [(f'.p{k}', f) for k, f in enumerate(forms.get(uni(b), []), 1)]:
+            pen = TTGlyphPen(glyphs); pen.addComponent(bb, (1, 0, 0, 1, 0, 0)); pen.addComponent('mark.' + m, (1, 0, 0, 1, place(bb, 'mark.' + m), 0))
+            glyphs[uni(n) + sfx] = pen.glyph(); metrics[uni(n) + sfx] = (adv[bb], 0); glyph_order.append(uni(n) + sfx)
+            caron_like[uni(n) + sfx] = bb
 
     # Spacing accents, ordinals, superscripts and fractions as composites of drawn glyphs.
     def composite(name, parts, width):
@@ -459,7 +534,7 @@ def main():
 
     cmap = {}
     for n in glyphs:
-        if n.startswith('uni'): cmap[int(n[3:], 16)] = n
+        if n.startswith('uni') and '.' not in n: cmap[int(n[3:], 16)] = n
     cmap[0x20] = 'space'; cmap[0xA0] = 'space'
     # Unicase: lowercase letters without their own drawing show the capital.
     for code in list(range(0x61, 0x7B)) + list(range(0xE0, 0x180)):
@@ -494,8 +569,8 @@ def main():
     fam = {}
     for n, (b, m) in comp.items():
         fam.setdefault(b, []).append(n)
-    for n in [uni(c) for c in 'ŠŽŸ']:
-        if n in glyphs: fam.setdefault({uni('Š'): uni('S'), uni('Ž'): uni('Z'), uni('Ÿ'): uni('Y')}[n], []).append(n)
+    for n, b in caron_like.items():
+        fam.setdefault(b, []).append(n)
     cls = {}
     def kclass(g):
         if g not in cls:
@@ -505,7 +580,29 @@ def main():
     tri_rules = {}
     for t, m, r, extra in triples:
         tri_rules.setdefault((t, m, extra), []).append(r)
-    fea = 'languagesystem DFLT dflt; languagesystem latn dflt;\n' + \
+
+    # calt: each capital (and its accented letters) takes the pose picked for the glyph
+    # before it. One lookup pass, left to right, so each pick sees the pose already
+    # chosen for the letter before. Saved for build-contextual.py, which rebuilds calt.
+    def with_accents(g):
+        return list(dict.fromkeys([g] + sorted(fam.get(g, []))))
+    turn_sub = {k: [(g, f'{g}.p{k}') for R in targets for g in with_accents(R)] for k in (1, 2)}
+    by_row = {}
+    for P in contexts:
+        by_row.setdefault(tuple(sorted(pick[P].items())), []).append(P)
+    rules = []
+    for row, Ps in by_row.items():
+        ctx = ' '.join(g for P in Ps for g in with_accents(P))
+        for k in (1, 2):
+            tg = [g for R, kk in row if kk == k for g in with_accents(R)]
+            if tg: rules.append(f"  sub [{ctx}] [{' '.join(tg)}]' lookup turn{k};")
+    turns_fea = ''.join(f'lookup turn{k} {{ sub [{" ".join(a for a, _ in s)}] by [{" ".join(b for _, b in s)}]; }} turn{k};\n'
+                        for k, s in turn_sub.items()) + 'lookup turn {\n' + '\n'.join(rules) + '\n} turn;\n'
+    (ROOT / 'build/turns.fea').write_text(turns_fea)
+    (ROOT / 'build/turns.json').write_text(json.dumps({'forms': forms, 'pick': pick}))
+
+    fea = 'languagesystem DFLT dflt; languagesystem latn dflt;\n' + turns_fea + \
+          'feature calt { lookup turn; } calt;\n' + \
           ''.join(f'{kclass(g)} = [{" ".join([g] + sorted(fam.get(g, [])))}];\n' for g in used) + \
           'feature kern {\n' + ''.join(f'  pos {kclass(a)} {kclass(b)} {v};\n' for (a, b), v in sorted(kern.items())) + \
           ''.join(f'  pos {kclass(t)} {m}\' <0 0 {extra} 0> [{" ".join(kclass(r) for r in rs)}];\n'

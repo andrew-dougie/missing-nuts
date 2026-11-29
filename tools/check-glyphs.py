@@ -56,8 +56,8 @@ def disk(r):
     return cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
 
 
-def check(ch, gs, cmap):
-    name = cmap.get(ord(ch))
+def check(ch, gs, cmap, name=None):
+    name = name or cmap.get(ord(ch))
     if not name: return ch, ['missing'], None
     ps = polys(gs, name)
     if not ps: return ch, [], None
@@ -148,12 +148,16 @@ def main():
     chars = args[0] if args else ('ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789&@$%*#?!.,:;\'"‘’“”()[]{}€£¥©®™§¶°×÷±+=<>/'
                                   '-–—…•~^¿¡ÆŒØÐÞ')
     bad = 0
-    for ch in chars:
-        ch, issues, _ = check(ch, gs, cmap)
+    # every capital's two turned poses too (picked in context by calt)
+    todo = [(ch, None, ch) for ch in chars]
+    todo += [(ch, f'{cmap[ord(ch)]}.p{k}', f'{ch}.p{k}') for ch in chars if 'A' <= ch <= 'Z' and ord(ch) in cmap
+             for k in (1, 2) if f'{cmap[ord(ch)]}.p{k}' in gs]
+    for ch, name, label in todo:
+        _, issues, _ = check(ch, gs, cmap, name)
         if issues:
             bad += 1
-            print(f'{ch}: ' + '; '.join(dict.fromkeys(issues)))
-    print(f'{bad} of {len(chars)} glyphs flagged')
+            print(f'{label}: ' + '; '.join(dict.fromkeys(issues)))
+    print(f'{bad} of {len(todo)} glyphs flagged')
 
 
 if __name__ == '__main__':

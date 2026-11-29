@@ -111,7 +111,8 @@ for word, run in zip(words, runs):
     # blemishes a single letter already has on its own don't belong to the join
     own = set()
     for g, gx in run:
-        key = g.split('.')[0]
+        parts = g.split('.')       # the glyph as drawn: base name, plus its pose (.p1, .p2) if turned
+        key = '.'.join(parts[:2]) if len(parts) > 1 and parts[1] in ('p1', 'p2') else parts[0]
         if key not in singles:
             singles[key] = blemishes(mask([(n, 0) for n, c in layers.get(key, []) if c == 1]))
         for kind, a, (cx, cy) in singles[key]:
@@ -125,5 +126,5 @@ for r in report[:25]: print(' join', r[1], r[2][:3])
 sp = sorted(((a, w, c) for _, w, j in report for k, a, c in j if k == 'spike'), reverse=True)
 print(f'{len(sp)} spikes at joins:', sp[:30])
 for r in own_list[:25]:
-    ch = chr(int(r[1][3:], 16)) if r[1].startswith('uni') else r[1]
+    ch = (chr(int(r[1][3:7], 16)) + r[1][7:]) if r[1].startswith('uni') else r[1]
     print(' own ', ch, r[2][:3])
