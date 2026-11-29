@@ -5,7 +5,7 @@ Chunky display capitals with soft corners, tiny slit counters, and a little tilt
 - **Missing Nuts Color** draws white letters with a thick black outline and a drop shadow by itself, so typed text looks like a cut-out sticker with no styling in the app. Each letter's outline is shaped for the character before it, so the outlines merge into one smooth shape and never cover a neighboring letter.
 - **Missing Nuts** is the same letters in one color, for apps that do their own fill and stroke.
 
-![Missing Nuts specimen reading Missing Nuts, Snack time 4ever!, 50% off $38?, with the plain cut below](docs/specimen.svg)
+![Missing Nuts specimen using an excerpt from Blood Meridian](docs/specimen.svg)
 
 ## Download
 
