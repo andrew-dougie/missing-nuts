@@ -33,7 +33,7 @@ TILT = 8.0          # each letter turns by up to +/-4 degrees
 BOUNCE = 34         # and sits up to +/-17 units off the baseline
 # Hand-set turn (degrees, + is anticlockwise) and lift for a few letters. Everything
 # else comes from the glyph-name seed.
-POSE = {'uni0045': (3.0, -18), 'uni004C': (-2.5, 14), 'uni0057': (0.5, 4), 'uni0041': (-5.0, -2)}
+POSE = {'uni0045': (3.0, -18), 'uni004C': (-2.5, 14), 'uni0057': (0.5, 4), 'uni0041': (-3.0, -2)}
 GRAVITY = 0.0
 FLARE_GAIN = 0.0
 PX = 2.0            # raster pixels per font unit while shaping
