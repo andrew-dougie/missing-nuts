@@ -5,7 +5,7 @@ Chunky display capitals with soft corners, tiny slit counters, and a little tilt
 - **Missing Nuts Color** draws white letters with a thick black outline and a drop shadow by itself, so typed text looks like a cut-out sticker with no styling in the app. Each letter's outline is shaped for the character before it, so the outlines merge into one smooth shape and never cover a neighboring letter.
 - **Missing Nuts** is the same letters in one color, for apps that do their own fill and stroke.
 
-![Missing Nuts specimen](docs/specimen.svg)
+![Missing Nuts specimen reading Missing Nuts, Snack time 4ever!, 50% off $38?, with the plain cut below](docs/specimen.svg)
 
 ## Download
 
@@ -61,6 +61,8 @@ A color font paints one letter at a time, so a letter's black layer could cover 
 
 .headline.yellow { font-palette: --nuts-yellow; }
 ```
+
+Open `examples/index.html` after cloning, or run `python3 -m http.server` from the repo and open `/examples/`. It has an editable sample with size and palette controls, the plain cut and a sample of the character set.
 
 Leave contextual alternates on, which is the default. `font-variant-ligatures: no-contextual` or `font-feature-settings: "calt" 0` switch the per-pair outlines off. Keep `letter-spacing` at 0 for the color font: the outlines are cut for its own spacing. The drop shadow hangs below the baseline, so give it a little more line height than usual.
 

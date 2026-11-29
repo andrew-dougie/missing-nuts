@@ -1,4 +1,4 @@
-"""Draw docs/specimen.svg from the shipped fonts' own outlines.
+"""Draw docs/specimen.svg (text from docs/specimen.txt) from the shipped fonts' own outlines.
 
 Text is shaped with HarfBuzz (hb-shape), so kerning and each letter's
 contextual outline are exactly what an app gets. Color glyphs are drawn layer
@@ -13,7 +13,7 @@ from fontTools.pens.svgPathPen import SVGPathPen
 ROOT = Path(__file__).resolve().parents[1]
 COLOR = ROOT / 'fonts/ttf/MissingNutsColor-Regular.ttf'
 PLAIN = ROOT / 'fonts/ttf/MissingNuts-Regular.ttf'
-COLOR_LINES = ['MISSING NUTS', 'SNACK TIME 4EVER!', '50% OFF $38?']
+COLOR_LINES = [l for l in (ROOT / 'docs/specimen.txt').read_text().splitlines() if l.strip()]
 PLAIN_LINE = 'PLAIN CUT, ONE COLOR'
 BLUE, YELLOW, DARK = '#2b65ec', '#ffd329', '#11131a'
 PAD, LINE = 260, 1240

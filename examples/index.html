@@ -1,0 +1,32 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Missing Nuts — specimen</title>
+<style>
+@font-face{font-family:"Missing Nuts Color";src:url("../fonts/woff2/MissingNutsColor-Regular.woff2") format("woff2");font-weight:900;font-style:normal;font-display:swap}
+@font-face{font-family:"Missing Nuts";src:url("../fonts/woff2/MissingNuts-Regular.woff2") format("woff2");font-weight:900;font-style:normal;font-display:swap}
+@font-palette-values --white{font-family:"Missing Nuts Color";base-palette:0}
+@font-palette-values --yellow{font-family:"Missing Nuts Color";base-palette:1}
+@font-palette-values --ink{font-family:"Missing Nuts Color";base-palette:2}
+*{box-sizing:border-box}body{margin:0;padding:clamp(24px,5vw,80px);background:#11131a;color:#eef0f5;font:16px/1.5 system-ui}main{max-width:1100px;margin:auto}p{max-width:760px;color:#b8bfcc}a{color:#ffd329}
+h1{font:900 clamp(56px,11vw,140px)/1.3 "Missing Nuts Color",sans-serif;color:#fff;margin:0}
+h2{font:500 14px system-ui;letter-spacing:.08em;text-transform:uppercase;color:#9aa2b4;margin-top:48px}
+.panel{background:#2b65ec;border-radius:10px;padding:clamp(16px,3vw,32px)}
+.color{font-family:"Missing Nuts Color",sans-serif;color:#fff;font-size:72px;line-height:1.35;overflow-wrap:anywhere;white-space:pre-wrap;min-height:1.4em}
+.plain{font:900 clamp(28px,5vw,60px)/1.2 "Missing Nuts",sans-serif;color:#ffd329;overflow-wrap:anywhere;white-space:pre-wrap}
+.chars{font:900 clamp(26px,3.4vw,42px)/1.5 "Missing Nuts Color",sans-serif;color:#fff;overflow-wrap:anywhere}
+[contenteditable]:focus{outline:2px solid #ffd329;outline-offset:8px}
+.controls{display:flex;flex-wrap:wrap;align-items:center;gap:12px 28px;margin:20px 0 16px}label{display:flex;align-items:center;gap:10px}input{width:200px}
+.chips{display:flex;gap:6px}.chips button{font:500 14px system-ui;padding:6px 14px;border-radius:999px;border:1px solid #4a5263;background:transparent;color:#eef0f5;cursor:pointer}.chips button[aria-pressed=true]{background:#eef0f5;color:#11131a}
+footer{margin-top:48px;font-size:14px;color:#9aa2b4;border-top:1px solid #2a2f3b;padding-top:20px}
+</style>
+<main><p>TTF + WOFF2</p><div class="panel"><h1>Missing Nuts</h1></div>
+<p>Chunky capitals with soft corners and tiny slit counters. Missing Nuts Color draws the white letters, black outline and drop shadow by itself, and shapes each letter's outline for the one before it. Lowercase input shows capitals. Click a sample to type.</p>
+<h2>Color font</h2>
+<div class="controls"><label for="size">Font size <input id="size" type="range" min="28" max="180" value="72"> <output id="size-output" for="size">72 px</output></label>
+<div class="chips" role="group" aria-label="Palette"><button type="button" data-p="--white" aria-pressed="true">White</button><button type="button" data-p="--yellow" aria-pressed="false">Yellow</button><button type="button" data-p="--ink" aria-pressed="false">Ink</button></div></div>
+<div class="panel"><div class="color" id="sample" contenteditable="true" role="textbox" aria-label="Editable Missing Nuts Color sample" aria-multiline="true" spellcheck="false">Missing Nuts
+Snack time 4ever!</div></div>
+<p>The outline and shadow are part of the font (COLR color layers), so this is plain text with no CSS effects. Keep letter-spacing at 0: each outline is cut for the font's own spacing.</p>
+<h2>Plain font</h2><div class="plain" contenteditable="true" role="textbox" aria-label="Editable Missing Nuts sample" aria-multiline="true" spellcheck="false">Same letters, one color,
+for your own fill and stroke.</div>
+<h2>Character coverage</h2><div class="panel chars">ABCDEFGHIJKLMNOPQRSTUVWXYZ<br>ÀÁÂÄÅÆÇÉÈÊËÎÏÑÓÖØŒÜŸ<br>0123456789<br>! " # $ % &amp; ' ( ) * + , - . /<br>: ; &lt; = &gt; ? @ [ \ ] ^ _ { | } ~<br>‘ ’ “ ” • … – — × ÷ € £ ¥ © ® ™</div>
+<footer><a href="../README.md">Installation and source</a> · <a href="../OFL.txt">SIL Open Font License 1.1</a></footer></main>
+<script>const s=document.getElementById('sample'),z=document.getElementById('size');z.oninput=()=>{s.style.fontSize=z.value+'px';document.getElementById('size-output').value=z.value+' px'};z.oninput();document.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-p]').forEach(x=>x.setAttribute('aria-pressed',x===b));s.style.fontPalette=b.dataset.p;document.querySelector('h1').style.fontPalette=b.dataset.p});</script></html>

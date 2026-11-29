@@ -1,0 +1,23 @@
+{
+  "title": "Missing Nuts",
+  "filename": "MissingNuts-Regular.ttf",
+  "format": "ttf",
+  "family": "Missing Nuts",
+  "postScriptName": "MissingNuts-Regular",
+  "weight": 900,
+  "style": "normal",
+  "characters": 291,
+  "woff2": "MissingNuts-Regular.woff2",
+  "color": {
+    "family": "Missing Nuts Color",
+    "filename": "MissingNutsColor-Regular.ttf",
+    "postScriptName": "MissingNutsColor-Regular",
+    "woff2": "MissingNutsColor-Regular.woff2",
+    "format": "COLRv0",
+    "palettes": [
+      "white on black",
+      "yellow on black",
+      "black on white"
+    ]
+  }
+}
